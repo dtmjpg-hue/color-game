@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ぷるぷるプリン</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #4a1d2f; color: #fff;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #hud { padding: 8px 14px; background: #3a1424; }
+  #stats { display: flex; justify-content: space-between; font-size: 17px; font-weight: bold; }
+  #hintRow { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  #hint { flex: 1; text-align: center; font-size: 15px; color: #fde68a; }
+  #muteBtn { width: 42px; height: 42px; min-width: 42px; min-height: 42px; margin: 0; padding: 0; font-size: 21px;
+    border-radius: 50%; background: rgba(255,255,255,.16); color: #fff; border: none; cursor: pointer; }
+  #field { position: relative; flex: 1; overflow: hidden; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .fb { position: absolute; left: 0; right: 0; text-align: center; font-size: 28px; font-weight: bold;
+    pointer-events: none; animation: rise .9s ease-out forwards; text-shadow: 0 2px 8px rgba(0,0,0,.55); z-index: 5; }
+  .lv { color: #fff7ae; font-size: 34px; }
+  .bad { color: #fecaca; }
+  @keyframes rise { to { transform: translateY(-46px); opacity: 0; } }
+  #overlay { position: absolute; inset: 0; background: rgba(48,12,28,.94); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; padding: 22px; text-align: center; z-index: 10; }
+  #overlay h1 { font-size: 30px; margin: 0 0 12px; }
+  #overlay p { font-size: 17px; line-height: 1.7; margin: 4px 0; max-width: 320px; }
+  .big { font-size: 46px; font-weight: bold; color: #fde68a; margin: 6px 0; }
+  #startBtn { margin-top: 22px; min-width: 200px; min-height: 56px; padding: 14px 36px; font-size: 22px;
+    font-weight: bold; color: #4a2300; background: #fde68a; border: none; border-radius: 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div id="stats">
+      <span>スコア <span id="score">0</span></span>
+      <span>レベル <span id="level">1</span></span>
+      <span>ライフ <span id="life">♥♥♥</span></span>
+    </div>
+    <div id="hintRow">
+      <div id="hint">ぷるんとのびた瞬間に、タップ!</div>
+      <button id="muteBtn" type="button" aria-label="音のオンとオフ">🔊</button>
+    </div>
+  </div>
+  <div id="field">
+    <canvas id="cv"></canvas>
+    <div id="overlay">
+      <h1 id="ovTitle">ぷるぷるプリン</h1>
+      <div id="ovBody">
+        <p>プリンが、ぷるぷる<b>縦にのびたり縮んだり</b>するよ。</p>
+        <p>いちばん<b>のびた瞬間</b>(ピカッと光るよ)に、タップ!ぴったり合うと、<b>ぷるんぷるん</b>と、大きく揺れて、音も鳴るよ。</p>
+        <p>早すぎ・遅すぎ・のがしたままだと、ライフが減る。ライフは3つ。</p>
+        <p>進むほど、揺れが速くなるよ。</p>
+      </div>
+      <button id="startBtn" type="button">スタート</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var field = document.getElementById("field");
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+  var scoreEl = document.getElementById("score");
+  var levelEl = document.getElementById("level");
+  var lifeEl = document.getElementById("life");
+  var overlay = document.getElementById("overlay");
+  var ovTitle = document.getElementById("ovTitle");
+  var ovBody = document.getElementById("ovBody");
+  var startBtn = document.getElementById("startBtn");
+  var dbg = function () {};
+
+  // ===== 効果音(Web Audioで作る。音声ファイルは使わない) =====
+  var soundOn = true;
+  try { soundOn = localStorage.getItem("purin_sound") !== "off"; } catch (e) {}
+  var ac = null;
+  function audio() {
+    if (!soundOn) return null;
+    try {
+      if (!ac) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) ac = new AC(); }
+      if (ac && ac.state === "suspended") ac.resume();
+    } catch (e) { ac = null; }
+    return ac;
+  }
+  function tone(freq, dur, type, vol, slideTo, delay) {
+    var a = audio();
+    if (!a) return;
+    try {
+      var t0 = a.currentTime + (delay || 0);
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = type || "sine";
+      o.frequency.setValueAtTime(freq, t0);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol || 0.15, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(a.destination);
+      o.start(t0); o.stop(t0 + dur + 0.03);
+    } catch (e) {}
+  }
+  var SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5];
+  // ぷるん: 低い音がびよんと上がって、ふるえながら消える
+  function purunSound(kind, combo) {
+    var f = SCALE[Math.min(combo, SCALE.length - 1)];
+    if (kind === 2) {
+      tone(220, 0.16, "sine", 0.22, 520);
+      tone(520, 0.5, "sine", 0.12, 470, 0.14);
+      tone(f, 0.3, "triangle", 0.12, null, 0.08); tone(f * 2, 0.22, "sine", 0.06, null, 0.12);
+    } else {
+      tone(200, 0.14, "sine", 0.18, 400);
+      tone(400, 0.32, "sine", 0.09, 370, 0.12);
+    }
+  }
+  function missSound() { tone(170, 0.32, "sawtooth", 0.1, 75); }
+  function overSound() {
+    tone(392, 0.22, "triangle", 0.14);
+    tone(330, 0.22, "triangle", 0.14, null, 0.2);
+    tone(262, 0.45, "triangle", 0.14, null, 0.4);
+  }
+
+  var W = 0, H = 0, dpr = 1;
+  var score = 0, level = 1, lives = 3, hits = 0, combo = 0, missStreak = 0;
+  var running = false, gen = 0, lastT = 0, shake = 0;
+  var cyc = 0, A = 0.5, hitK = -99, resolvedK = 0, glow = 0, sparkT = 0, squash = 0;
+  var fx = [], texts = [];
+
+  function loadBest() { try { return parseInt(localStorage.getItem("purin_best") || "0", 10) || 0; } catch (e) { return 0; } }
+  function saveBest(v) { try { localStorage.setItem("purin_best", String(v)); } catch (e) {} }
+
+  function freqNow() { return Math.min(2.1, 1.0 + (level - 1) * 0.09); }      // 1秒に何回のびるか
+  function gwNow() { return Math.max(0.1, 0.17 - (level - 1) * 0.008); }      // 「よし」の幅(周期の割合)
+  function pwNow() { return gwNow() * 0.5; }                                  // 「ぴったり」の幅
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = field.clientWidth; H = field.clientHeight;
+    cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function render() {
+    scoreEl.textContent = String(score);
+    levelEl.textContent = String(level);
+    var h = "";
+    for (var i = 0; i < 3; i++) h += (i < lives ? "♥" : "♡");
+    lifeEl.textContent = h;
+  }
+  function feedback(text, cls) {
+    var f = document.createElement("div");
+    f.className = "fb " + cls; f.textContent = text;
+    f.style.top = Math.round(H * 0.06) + "px";
+    field.appendChild(f);
+    setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 950);
+  }
+  function addText(x, y, text, color) { texts.push({ x: x, y: y, text: text, color: color, t: 0 }); }
+  function burst(x, y, color, n) {
+    for (var i = 0; i < n; i++) {
+      var a = Math.PI * 2 * i / n + Math.random() * 0.4, sp = 90 + Math.random() * 130;
+      fx.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, color: color, t: 0 });
+    }
+  }
+
+  function startGame() {
+    gen += 1;
+    audio(); tone(660, 0.08, "triangle", 0.14);
+    score = 0; level = 1; lives = 3; hits = 0; combo = 0; missStreak = 0;
+    cyc = 0.55; A = 0.5; hitK = -99; resolvedK = 0; glow = 0; squash = 0; shake = 0;
+    fx = []; texts = [];
+    render();
+    overlay.style.display = "none";
+    running = true; dbg();
+  }
+  function endGame(g) {
+    if (g !== gen) return;
+    running = false;
+    var best = loadBest(), isNew = score > best;
+    if (isNew) { best = score; saveBest(best); }
+    ovTitle.textContent = "ゲームオーバー";
+    ovBody.innerHTML =
+      '<p>最終スコア</p><div class="big">' + score + '点</div>' +
+      '<p>レベル ' + level + ' まで進んだよ</p>' +
+      '<p>ベスト: ' + best + '点' + (isNew ? '(新記録!)' : '') + '</p>';
+    startBtn.textContent = "もういちど";
+    overlay.style.display = "flex";
+    overSound(); dbg();
+  }
+  function loseLife(text) {
+    lives -= 1; combo = 0; shake = 9; A *= 0.5; missStreak = 0;
+    missSound(); feedback(text, "bad");
+    render();
+    if (lives <= 0) {
+      running = false;
+      var g = gen;
+      setTimeout(function () { endGame(g); }, 700);
+    }
+  }
+
+  field.addEventListener("pointerdown", function (ev) {
+    if (!running) return;
+    ev.preventDefault();
+    var k = Math.round(cyc), d = cyc - k, gw = gwNow(), pw = pwNow();
+    if (Math.abs(d) > gw) { loseLife(d < 0 ? "はやい!" : "おそい!"); return; }
+    if (hitK === k) { loseLife("あわてない!"); return; }
+    hitK = k; missStreak = 0;
+    var perfect = Math.abs(d) <= pw;
+    hits += 1; combo += 1;
+    score += perfect ? 3 : 1;
+    A = Math.min(1, A + (perfect ? 0.22 : 0.1));
+    squash = perfect ? 1 : 0.6;
+    purunSound(perfect ? 2 : 1, combo - 1);
+    var cx = W / 2, cy = H * 0.5;
+    burst(cx, cy - 60, perfect ? "#fde047" : "#fbcfe8", perfect ? 16 : 8);
+    addText(cx, cy - 190, perfect ? "ぴったり!" : "よし", perfect ? "#fff27a" : "#ffffff");
+    var nl = 1 + Math.floor(hits / 8);
+    if (nl > level) {
+      level = nl;
+      feedback("レベル " + level + "!", "lv");
+      tone(784, 0.1, "triangle", 0.12, null, 0.12);
+      tone(988, 0.1, "triangle", 0.12, null, 0.2);
+      tone(1318, 0.18, "triangle", 0.12, null, 0.28);
+    }
+    render(); dbg();
+  });
+
+  function drawPudding(cx, base, sx, sy, shear, glowV) {
+    var bw = 104, th = 175 * sy;
+    ctx.save(); ctx.translate(cx, base);
+    // お皿
+    ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.beginPath(); ctx.ellipse(0, 16, 150, 22, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fff7ed"; ctx.beginPath(); ctx.ellipse(0, 8, 142, 24, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fed7aa"; ctx.beginPath(); ctx.ellipse(0, 4, 118, 16, 0, 0, 7); ctx.fill();
+    // 本体
+    var topW = 74 * sx, botW = bw * sx, topX = shear;
+    var g = ctx.createLinearGradient(-botW, 0, botW, 0);
+    g.addColorStop(0, "#fcd34d"); g.addColorStop(0.45, "#fef08a"); g.addColorStop(1, "#f59e0b");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-botW, 0);
+    ctx.quadraticCurveTo(0, 12, botW, 0);
+    ctx.bezierCurveTo(botW + 8 * sx, -th * 0.35, topW + 10 + topX, -th * 0.8, topW + topX, -th);
+    ctx.lineTo(-topW + topX, -th);
+    ctx.bezierCurveTo(-topW - 10 + topX, -th * 0.8, -botW - 8 * sx, -th * 0.35, -botW, 0);
+    ctx.closePath(); ctx.fill();
+    // つや
+    ctx.fillStyle = "rgba(255,255,255,.5)";
+    ctx.beginPath(); ctx.ellipse(-botW * 0.55 + topX * 0.3, -th * 0.55, 9, th * 0.26, 0.08, 0, 7); ctx.fill();
+    // カラメル
+    ctx.fillStyle = "#7c2d12";
+    ctx.beginPath(); ctx.ellipse(topX, -th, topW + 4, 22, 0, 0, 7); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-topW - 2 + topX, -th); ctx.quadraticCurveTo(-topW + 6 + topX, -th + 26, -topW + 24 + topX, -th + 20);
+    ctx.quadraticCurveTo(-topW + 30 + topX, -th + 52, -topW + 50 + topX, -th + 18);
+    ctx.quadraticCurveTo(topW - 4 + topX, -th + 34, topW + 2 + topX, -th); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "rgba(255,200,120,.45)"; ctx.beginPath(); ctx.ellipse(-20 + topX, -th - 4, 22, 5, 0, 0, 7); ctx.fill();
+    // さくらんぼ
+    var cyy = -th - 22 - squash * 6;
+    ctx.strokeStyle = "#166534"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(topX, cyy - 6); ctx.quadraticCurveTo(topX + 10, cyy - 30, topX + 22, cyy - 34); ctx.stroke();
+    ctx.fillStyle = "#dc2626"; ctx.beginPath(); ctx.arc(topX, cyy + 4, 15, 0, 7); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,.6)"; ctx.beginPath(); ctx.arc(topX - 5, cyy - 1, 4, 0, 7); ctx.fill();
+    // かお
+    var fy = -th * 0.45, fxs = topX * 0.5;
+    ctx.fillStyle = "#4a2300";
+    var happy = glowV > 0.5;
+    ctx.beginPath(); ctx.ellipse(-26 * sx + fxs, fy, 6, happy ? 9 : 7, 0, 0, 7); ctx.ellipse(26 * sx + fxs, fy, 6, happy ? 9 : 7, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#4a2300"; ctx.lineWidth = 3.5; ctx.beginPath();
+    ctx.arc(fxs, fy + 14, happy ? 15 : 10, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    ctx.fillStyle = "rgba(244,114,182,.55)";
+    ctx.beginPath(); ctx.ellipse(-44 * sx + fxs, fy + 14, 9, 5, 0, 0, 7); ctx.ellipse(44 * sx + fxs, fy + 14, 9, 5, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+
+  function frame(t) {
+    var dt = Math.min(0.05, (t - lastT) / 1000 || 0);
+    lastT = t;
+    if (running) {
+      cyc += freqNow() * dt;
+      A = Math.max(0, A - 0.05 * dt);
+      var k = Math.round(cyc), d = cyc - k, gw = gwNow();
+      if (d > gw && k !== resolvedK) {                 // このピークが過ぎた
+        resolvedK = k;
+        if (hitK !== k) {
+          missStreak += 1; combo = 0; A *= 0.8;
+          if (missStreak >= 2) loseLife("のがした!");
+          else feedback("のがした…", "bad");
+        }
+      }
+    }
+    glow = Math.max(0, 1 - Math.abs(cyc - Math.round(cyc)) / Math.max(0.001, gwNow()));
+    if (squash > 0) squash = Math.max(0, squash - dt * 2.2);
+    for (var q = fx.length - 1; q >= 0; q--) {
+      var f = fx[q]; f.t += dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 320 * dt;
+      if (f.t > 0.65) fx.splice(q, 1);
+    }
+    for (var z = texts.length - 1; z >= 0; z--) { texts[z].t += dt; if (texts[z].t > 0.8) texts.splice(z, 1); }
+    if (shake > 0) shake = Math.max(0, shake - dt * 60);
+
+    // ===== 描く =====
+    var bgG = ctx.createLinearGradient(0, 0, 0, H);
+    bgG.addColorStop(0, "#fbcfe8"); bgG.addColorStop(1, "#fde68a");
+    ctx.fillStyle = bgG; ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, 0);
+    // 水玉
+    ctx.fillStyle = "rgba(255,255,255,.35)";
+    for (var i = 0; i < 9; i++) { ctx.beginPath(); ctx.arc((i * 83 + 30) % W, 60 + ((i * 131) % (H - 120)), 14 + (i % 3) * 8, 0, 7); ctx.fill(); }
+
+    var th = cyc * Math.PI * 2;
+    var amp = (running ? A : 0.25 + Math.sin(t / 700) * 0.1);
+    var wob = running ? Math.cos(th) : Math.cos(t / 160);
+    var sy = 1 + 0.26 * amp * wob + squash * 0.05 * Math.cos(th);
+    var sx = 1 - 0.16 * amp * wob;
+    var shear = Math.sin(th) * 14 * amp;
+    // ピカッと光る輪(のびる瞬間)
+    if (running && glow > 0) {
+      ctx.strokeStyle = "rgba(255,255,255," + (0.35 + 0.65 * glow) + ")"; ctx.lineWidth = 3 + glow * 6;
+      ctx.beginPath(); ctx.ellipse(W / 2, H * 0.5 - 70, 150 + glow * 14, 175 + glow * 14, 0, 0, 7); ctx.stroke();
+    }
+    drawPudding(W / 2, H * 0.74, sx, sy, shear, running ? glow : 0);
+
+    for (var m = 0; m < fx.length; m++) {
+      var e = fx[m]; ctx.globalAlpha = Math.max(0, 1 - e.t / 0.65);
+      ctx.fillStyle = e.color; ctx.beginPath(); ctx.arc(e.x, e.y, 4, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = "bold 26px sans-serif"; ctx.textAlign = "center";
+    for (var n = 0; n < texts.length; n++) {
+      var x = texts[n], pt = x.t / 0.8;
+      ctx.globalAlpha = Math.max(0, 1 - pt);
+      ctx.lineWidth = 5; ctx.strokeStyle = "rgba(120,40,70,.65)";
+      ctx.strokeText(x.text, x.x, x.y - pt * 34); ctx.fillStyle = x.color; ctx.fillText(x.text, x.x, x.y - pt * 34);
+    }
+    ctx.globalAlpha = 1;
+    // ぷるぷる度のメーター
+    if (running) {
+      var mw = Math.min(260, W - 80), mx = (W - mw) / 2, my = H - 36;
+      ctx.fillStyle = "rgba(255,255,255,.6)"; ctx.fillRect(mx, my, mw, 12);
+      ctx.fillStyle = A > 0.7 ? "#ec4899" : "#f9a8d4"; ctx.fillRect(mx, my, mw * A, 12);
+      ctx.fillStyle = "#7c2d12"; ctx.font = "bold 13px sans-serif"; ctx.fillText("ぷるぷる度", W / 2, my - 6);
+      if (combo >= 3) { ctx.font = "bold 20px sans-serif"; ctx.fillStyle = "#be185d"; ctx.fillText(combo + " れんぞく", W / 2, 34); }
+    }
+    ctx.restore();
+    dbg();
+    requestAnimationFrame(frame);
+  }
+
+  startBtn.addEventListener("click", startGame);
+  var muteBtn = document.getElementById("muteBtn");
+  function showMute() { muteBtn.textContent = soundOn ? "🔊" : "🔇"; }
+  muteBtn.addEventListener("click", function () {
+    soundOn = !soundOn;
+    try { localStorage.setItem("purin_sound", soundOn ? "on" : "off"); } catch (e) {}
+    showMute();
+    if (soundOn) tone(660, 0.1, "triangle", 0.14);
+  });
+  showMute();
+  window.addEventListener("resize", resize);
+  resize(); render();
+  requestAnimationFrame(frame);
+})();
+</script>
+<script data-goatcounter="https://tomu-games.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>

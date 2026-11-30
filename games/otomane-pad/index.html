@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>おとまねパッド</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f172a; color: #fff;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #hud { padding: 8px 14px; background: #0b1224; }
+  #stats { display: flex; justify-content: space-between; font-size: 17px; font-weight: bold; }
+  #hintRow { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  #hint { flex: 1; text-align: center; font-size: 16px; color: #fbbf24; font-weight: bold; }
+  #muteBtn { width: 42px; height: 42px; min-width: 42px; min-height: 42px; margin: 0; padding: 0; font-size: 21px;
+    border-radius: 50%; background: rgba(255,255,255,.16); color: #fff; border: none; cursor: pointer; }
+  #field { position: relative; flex: 1; overflow: hidden; background: radial-gradient(circle at 50% 30%, #1e293b, #0f172a 70%); display: flex; flex-direction: column; }
+  #prog { height: 26px; display: flex; justify-content: center; align-items: center; gap: 6px; padding-top: 8px; flex-wrap: wrap; }
+  #prog i { width: 11px; height: 11px; border-radius: 50%; background: rgba(255,255,255,.22); display: block; }
+  #prog i.on { background: #fbbf24; }
+  #pads { flex: 1; display: grid; gap: 12px; padding: 14px; min-height: 0; }
+  .pad { border-radius: 22px; opacity: .55; transform: scale(1); transition: opacity .08s, transform .08s, box-shadow .08s;
+    box-shadow: inset 0 -8px 0 rgba(0,0,0,.25); cursor: pointer; }
+  .pad.lit { opacity: 1; transform: scale(.96); box-shadow: 0 0 36px 6px currentColor, inset 0 -8px 0 rgba(0,0,0,.2); }
+  .pad.bad { opacity: 1; background: #475569 !important; color: #475569 !important; }
+  #field.locked .pad { cursor: default; }
+  .fb { position: absolute; left: 0; right: 0; top: 40px; text-align: center; font-size: 30px; font-weight: bold;
+    pointer-events: none; animation: rise .9s ease-out forwards; text-shadow: 0 2px 8px rgba(0,0,0,.7); z-index: 5; }
+  .lv { color: #fde047; font-size: 34px; }
+  .bad2 { color: #fca5a5; }
+  .ok { color: #86efac; }
+  @keyframes rise { to { transform: translateY(-40px); opacity: 0; } }
+  #overlay { position: absolute; inset: 0; background: rgba(8,10,28,.94); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; padding: 22px; text-align: center; z-index: 10; }
+  #overlay h1 { font-size: 30px; margin: 0 0 12px; }
+  #overlay p { font-size: 17px; line-height: 1.7; margin: 4px 0; max-width: 320px; }
+  .big { font-size: 46px; font-weight: bold; color: #fbbf24; margin: 6px 0; }
+  #startBtn { margin-top: 22px; min-width: 200px; min-height: 56px; padding: 14px 36px; font-size: 22px;
+    font-weight: bold; color: #3a2a00; background: #fbbf24; border: none; border-radius: 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div id="stats">
+      <span>スコア <span id="score">0</span></span>
+      <span>レベル <span id="level">1</span></span>
+      <span>ライフ <span id="life">♥♥♥</span></span>
+    </div>
+    <div id="hintRow">
+      <div id="hint">光る順番を、おぼえよう</div>
+      <button id="muteBtn" type="button" aria-label="音のオンとオフ">🔊</button>
+    </div>
+  </div>
+  <div id="field" class="locked">
+    <div id="prog"></div>
+    <div id="pads"></div>
+    <div id="overlay">
+      <h1 id="ovTitle">おとまねパッド</h1>
+      <div id="ovBody">
+        <p>パッドが、<b>音といっしょに光る</b>よ。光った<b>順番</b>を、おぼえよう。</p>
+        <p>光り終わったら、<b>同じ順番</b>でタップ!ぜんぶ合えば、次はもう1つ長くなるよ。</p>
+        <p>まちがえると、ライフが1つ減って、同じ問題をもう一回見られる。ライフは3つ。</p>
+        <p>進むと、パッドが<b>6つ</b>に増えるよ。</p>
+      </div>
+      <button id="startBtn" type="button">スタート</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var field = document.getElementById("field");
+  var padsEl = document.getElementById("pads");
+  var progEl = document.getElementById("prog");
+  var scoreEl = document.getElementById("score");
+  var levelEl = document.getElementById("level");
+  var lifeEl = document.getElementById("life");
+  var hintEl = document.getElementById("hint");
+  var overlay = document.getElementById("overlay");
+  var ovTitle = document.getElementById("ovTitle");
+  var ovBody = document.getElementById("ovBody");
+  var startBtn = document.getElementById("startBtn");
+  var dbg = function () {};
+
+  // ===== 効果音(Web Audioで作る。音声ファイルは使わない) =====
+  var soundOn = true;
+  try { soundOn = localStorage.getItem("otomane_sound") !== "off"; } catch (e) {}
+  var ac = null;
+  function audio() {
+    if (!soundOn) return null;
+    try {
+      if (!ac) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) ac = new AC(); }
+      if (ac && ac.state === "suspended") ac.resume();
+    } catch (e) { ac = null; }
+    return ac;
+  }
+  function tone(freq, dur, type, vol, slideTo, delay) {
+    var a = audio();
+    if (!a) return;
+    try {
+      var t0 = a.currentTime + (delay || 0);
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = type || "sine";
+      o.frequency.setValueAtTime(freq, t0);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol || 0.15, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(a.destination);
+      o.start(t0); o.stop(t0 + dur + 0.03);
+    } catch (e) {}
+  }
+  var NOTES = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];   // ドレミソラド
+  var COLORS = ["#f43f5e", "#38bdf8", "#4ade80", "#fbbf24", "#a78bfa", "#fb923c"];
+  function padSound(i, len) { tone(NOTES[i], len || 0.3, "triangle", 0.2); tone(NOTES[i] * 2, (len || 0.3) * 0.6, "sine", 0.05); }
+  function buzz() { tone(160, 0.4, "sawtooth", 0.11, 70); }
+  function winSound() { tone(784, 0.1, "triangle", 0.12); tone(988, 0.1, "triangle", 0.12, null, 0.09); tone(1318, 0.2, "triangle", 0.12, null, 0.18); }
+  function overSound() {
+    tone(392, 0.22, "triangle", 0.14);
+    tone(330, 0.22, "triangle", 0.14, null, 0.2);
+    tone(262, 0.45, "triangle", 0.14, null, 0.4);
+  }
+
+  var score = 0, level = 1, lives = 3, rounds = 0, padCount = 4, idx = 0;
+  var seq = [], phase = "off", gen = 0, timers = [];
+  var padEls = [];
+
+  function loadBest() { try { return parseInt(localStorage.getItem("otomane_best") || "0", 10) || 0; } catch (e) { return 0; } }
+  function saveBest(v) { try { localStorage.setItem("otomane_best", String(v)); } catch (e) {} }
+
+  function later(fn, ms) { var g = gen; var id = setTimeout(function () { if (g === gen) fn(); }, ms); timers.push(id); }
+  function clearTimers() { for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]); timers = []; }
+
+  function render() {
+    scoreEl.textContent = String(score);
+    levelEl.textContent = String(level);
+    var h = "";
+    for (var i = 0; i < 3; i++) h += (i < lives ? "♥" : "♡");
+    lifeEl.textContent = h;
+  }
+  function setHint(t) { hintEl.textContent = t; }
+  function feedback(text, cls) {
+    var f = document.createElement("div");
+    f.className = "fb " + cls; f.textContent = text;
+    field.appendChild(f);
+    setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 950);
+  }
+  function drawProg() {
+    var s = "";
+    for (var i = 0; i < seq.length; i++) s += '<i class="' + (i < idx ? "on" : "") + '"></i>';
+    progEl.innerHTML = s;
+  }
+
+  function buildPads(n) {
+    padCount = n;
+    padsEl.innerHTML = ""; padEls = [];
+    padsEl.style.gridTemplateColumns = "1fr 1fr";
+    padsEl.style.gridTemplateRows = "repeat(" + (n / 2) + ", 1fr)";
+    for (var i = 0; i < n; i++) {
+      (function (k) {
+        var d = document.createElement("div");
+        d.className = "pad"; d.style.background = COLORS[k]; d.style.color = COLORS[k];
+        d.addEventListener("pointerdown", function (ev) { ev.preventDefault(); tap(k); });
+        padsEl.appendChild(d); padEls.push(d);
+      })(i);
+    }
+  }
+  function light(k, ms, bad) {
+    var el = padEls[k]; if (!el) return;
+    el.classList.add(bad ? "bad" : "lit");
+    setTimeout(function () { el.classList.remove("lit"); el.classList.remove("bad"); }, ms);
+  }
+
+  function stepMs() { return Math.max(300, 520 - (level - 1) * 36); }
+
+  function showSeq() {
+    phase = "show"; idx = 0;
+    field.classList.add("locked");
+    setHint("よく見て、聞いてね…");
+    drawProg(); dbg();
+    var ms = stepMs();
+    for (var i = 0; i < seq.length; i++) {
+      (function (i) {
+        later(function () { light(seq[i], ms * 0.7); padSound(seq[i], ms / 1000 * 0.85); }, 420 + i * ms);
+      })(i);
+    }
+    later(function () {
+      phase = "input"; idx = 0;
+      field.classList.remove("locked");
+      setHint("あなたの番!");
+      drawProg(); dbg();
+    }, 420 + seq.length * ms + 120);
+  }
+
+  function nextRound() {
+    if (level >= 3 && padCount !== 6) buildPads(6);
+    if (!seq.length) seq.push(Math.floor(Math.random() * padCount));   // さいしょは2つから
+    seq.push(Math.floor(Math.random() * padCount));
+    showSeq();
+  }
+
+  function tap(k) {
+    if (phase !== "input") return;
+    audio();
+    if (k === seq[idx]) {
+      light(k, 180); padSound(k, 0.3);
+      idx += 1; score += 1;
+      drawProg(); render();
+      if (idx >= seq.length) {
+        phase = "between";
+        score += seq.length; rounds += 1;
+        var nl = 1 + Math.floor(rounds / 3);
+        render(); dbg();
+        later(function () {
+          winSound();
+          if (nl > level) { level = nl; render(); feedback("レベル " + level + "!", "lv"); if (level === 3) setHint("パッドが6つになったよ!"); }
+          else feedback("せいかい!", "ok");
+        }, 250);
+        later(nextRound, 1500);
+        return;
+      }
+    } else {
+      phase = "between";
+      light(k, 450, true); buzz();
+      lives -= 1; render();
+      if (lives <= 0) {
+        setHint("ざんねん…");
+        dbg();
+        later(endGame, 800);
+        return;
+      }
+      feedback("ちがうよ!", "bad2");
+      setHint("同じ問題を、見なおそう");
+      later(showSeq, 600);
+    }
+    dbg();
+  }
+
+  function startGame() {
+    gen += 1; clearTimers();
+    audio(); tone(660, 0.08, "triangle", 0.14);
+    score = 0; level = 1; lives = 3; rounds = 0; seq = [];
+    buildPads(4);
+    render();
+    overlay.style.display = "none";
+    nextRound();
+  }
+  function endGame() {
+    phase = "off";
+    var best = loadBest(), isNew = score > best;
+    if (isNew) { best = score; saveBest(best); }
+    ovTitle.textContent = "ゲームオーバー";
+    ovBody.innerHTML =
+      '<p>最終スコア</p><div class="big">' + score + '点</div>' +
+      '<p>' + rounds + ' 問 せいかい / レベル ' + level + '</p>' +
+      '<p>ベスト: ' + best + '点' + (isNew ? '(新記録!)' : '') + '</p>';
+    startBtn.textContent = "もういちど";
+    overlay.style.display = "flex";
+    overSound(); dbg();
+  }
+
+  startBtn.addEventListener("click", startGame);
+  var muteBtn = document.getElementById("muteBtn");
+  function showMute() { muteBtn.textContent = soundOn ? "🔊" : "🔇"; }
+  muteBtn.addEventListener("click", function () {
+    soundOn = !soundOn;
+    try { localStorage.setItem("otomane_sound", soundOn ? "on" : "off"); } catch (e) {}
+    showMute();
+    if (soundOn) tone(660, 0.1, "triangle", 0.14);
+  });
+  showMute();
+  buildPads(4); render(); dbg();
+})();
+</script>
+<script data-goatcounter="https://tomu-games.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>
